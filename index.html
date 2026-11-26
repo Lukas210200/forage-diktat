@@ -22,13 +22,8 @@ body.rec .rund::after{content:"";position:absolute;inset:-7px;border-radius:50%;
 .zeile{display:flex;gap:8px;margin-top:10px}
 .zweit{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:12px;transition:transform .1s ease-out}
 .zweit:active{transform:scale(.97)} .zweit.prim{background:var(--ink);color:#fff;border-color:var(--ink)}
-.seg{display:inline-flex;background:var(--soft);border-radius:999px;padding:3px;margin-top:18px}
-.seg label{padding:5px 14px;border-radius:999px;color:var(--muted);cursor:pointer;font-weight:500}
-.seg input{position:absolute;opacity:0;pointer-events:none}
-.seg input:checked+span{color:var(--ink)} .seg label:has(input:checked){background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)}
-.seg label:has(input:focus-visible){outline:2px solid var(--ink)}
 .klein{font-size:11.5px;color:var(--muted);text-align:center;max-width:330px;margin-top:14px}
-#audiodatei{display:none} select#modell{display:none}
+#audiodatei{display:none}
 body.ziehen::after{content:"Sprachmemo hier ablegen";position:fixed;inset:10px;border:2px dashed var(--ink);border-radius:16px;background:rgba(255,255,255,.92);display:grid;place-items:center;font-size:16px;font-weight:600}
 /* ohne Mikrofon (Google-Rahmen sperrt es): Ablage für Sprachmemo ist die Hauptaktion */
 .ablage{display:none;width:100%;max-width:360px;border:1.5px dashed #c9c9ce;border-radius:16px;padding:26px 18px;text-align:center;background:#fff;cursor:pointer;transition:border-color .15s,background .15s}
@@ -48,16 +43,10 @@ body.busy .ablage{pointer-events:none;opacity:.6}
 <div class="balken" id="balken"><i></i></div>
 <div class="karte"><div class="t">Erkannt</div><div id="text"></div>
   <div class="zeile"><button class="zweit" id="nochmal" hidden>Nochmal an TP senden</button><button class="zweit" id="datei">Audiodatei wählen</button></div></div>
-<div class="seg" role="radiogroup" aria-label="Spracherkennung">
-  <label><input type="radio" name="m" value="onnx-community/whisper-small" checked><span>Genau</span></label>
-  <label><input type="radio" name="m" value="onnx-community/whisper-base"><span>Schnell</span></label>
-</div>
-<select id="modell" aria-hidden="true"><option value="onnx-community/whisper-small">small</option><option value="onnx-community/whisper-base">base</option></select>
 <input type="file" id="audiodatei" accept="audio/*,video/*">
-<p class="klein">Läuft lokal im Browser (Whisper, Open Source). Das Audio verlässt den Rechner nicht. Beim ersten Mal lädt das Modell (Genau ca. 250 MB, Schnell ca. 80 MB). Fenster offen lassen für weitere Aufnahmen.</p>
+<p class="klein">Läuft lokal im Browser (Whisper, Open Source). Das Audio verlässt den Rechner nicht. Beim ersten Mal lädt das Sprachmodell einmalig (ca. 560 MB, danach gespeichert). Fenster offen lassen für weitere Aufnahmen.</p>
 <script>
 var LETZT = '', uhr = null, t0 = 0, knopf = document.getElementById('aufnahme'), zeit = document.getElementById('zeit'), balken = document.getElementById('balken');
-document.querySelectorAll('.seg input').forEach(function (r) { r.onchange = function () { document.getElementById('modell').value = r.value; }; });
 document.getElementById('datei').onclick = function () { document.getElementById('audiodatei').click(); };
 document.getElementById('ablage').onclick = function () { document.getElementById('audiodatei').click(); };
 /** Mikrofon erlaubt? In Apps-Script-Fenstern sperrt Google es (Rahmen ohne microphone-Freigabe, 26.11.2026). */
@@ -106,13 +95,15 @@ window.diktatZustand = function (z, info) {
 </script>
 <script type="module">
 const TJS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
-const st = document.getElementById('astat'), knopf = document.getElementById('aufnahme'), datei = document.getElementById('audiodatei'), wahl = document.getElementById('modell');
+const st = document.getElementById('astat'), knopf = document.getElementById('aufnahme'), datei = document.getElementById('audiodatei');
+// Whisper Large v3 Turbo, deutsch nachtrainiert: Test 26.11.2026 mit Störgeräusch fehlerfrei bis auf "neu" → "9" (Parser fängt das ab); whisper-small war bei echter Sprache unbrauchbar.
+const MODELL = 'onnx-community/whisper-large-v3-turbo-german-ONNX';
 let pipe = null, pipeName = '', laedt = null, rec = null, stream = null, teile = [];
 function zeige(t) { st.textContent = t; }
 function zustand(z, info) { if (window.diktatZustand) window.diktatZustand(z, info); }   // idle | rec | laden | erkennen
 
 async function modell() {
-  const name = wahl.value;
+  const name = MODELL;
   if (pipe && pipeName === name) return pipe;
   if (laedt && pipeName === name) return laedt;
   pipeName = name;
@@ -122,7 +113,8 @@ async function modell() {
     let device = 'wasm';
     try { if (navigator.gpu && await navigator.gpu.requestAdapter()) device = 'webgpu'; } catch (e) { /* kein WebGPU */ }
     const dateien = {};
-    const opt = { device, dtype: device === 'webgpu' ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8',
+    // Grafikkarte: q4f16 (ca. 560 MB, 13 s Sprache in ca. 8 s); ohne: q4 auf der CPU (ca. 760 MB, ca. 60 s)
+    const opt = { device, dtype: device === 'webgpu' ? { encoder_model: 'q4f16', decoder_model_merged: 'q4f16' } : { encoder_model: 'q4', decoder_model_merged: 'q4' },
       progress_callback: p => {
         if (p.status === 'progress' && p.total) { dateien[p.file] = [p.loaded, p.total];
           const s = Object.values(dateien).reduce((a, x) => [a[0] + x[0], a[1] + x[1]], [0, 0]);
@@ -131,7 +123,7 @@ async function modell() {
       } };
     zeige('Lade Spracherkennung …');
     pipe = await pipeline('automatic-speech-recognition', name, opt);
-    zeige('Spracherkennung bereit.'); zustand('bereit');
+    zeige(device === 'webgpu' ? 'Spracherkennung bereit.' : 'Spracherkennung bereit (ohne Grafikkarte, Erkennung dauert etwas).'); zustand('bereit');
     return pipe;
   })();
   try { return await laedt; } catch (e) { pipe = null; pipeName = ''; throw e; } finally { laedt = null; }
