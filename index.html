@@ -1,0 +1,188 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Maße diktieren</title><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root{--ink:#111;--muted:#6b6b70;--line:#e4e4e7;--soft:#f5f5f6;--rot:#C00000;--r:12px}
+*{box-sizing:border-box} html,body{margin:0;background:#fff}
+body{font:13px/1.45 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--ink);padding:22px 20px;display:flex;flex-direction:column;align-items:center;min-height:100vh}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.marke{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:600}
+h1{font-size:19px;letter-spacing:-.01em;margin:4px 0 22px;font-weight:600}
+.rund{position:relative;width:92px;height:92px;border-radius:50%;border:0;background:var(--ink);color:#fff;display:grid;place-items:center;transition:transform .1s ease-out,background .2s}
+.rund:active:not(:disabled){transform:scale(.96)} .rund:disabled{opacity:.45;cursor:default}
+.rund svg{width:32px;height:32px} .rund .stopp{display:none;width:26px;height:26px;border-radius:5px;background:#fff}
+body.rec .rund{background:var(--rot)} body.rec .rund svg{display:none} body.rec .rund .stopp{display:block}
+body.rec .rund::after{content:"";position:absolute;inset:-7px;border-radius:50%;border:2px solid var(--rot);opacity:.35;animation:puls 1.6s ease-out infinite}
+@keyframes puls{from{transform:scale(.92);opacity:.5}to{transform:scale(1.12);opacity:0}}
+.zeit{font:500 22px/1 ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:14px;min-height:22px;font-variant-numeric:tabular-nums}
+#astat{display:block;margin:10px 0 0;color:var(--muted);text-align:center;min-height:38px;max-width:320px}
+.balken{width:220px;height:4px;border-radius:2px;background:var(--soft);overflow:hidden;margin-top:6px;visibility:hidden}
+.balken i{display:block;height:100%;width:0;background:var(--ink);transition:width .2s}
+.karte{width:100%;max-width:360px;margin-top:18px;border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.karte .t{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-bottom:6px}
+#text{white-space:pre-wrap;min-height:20px;font-size:14px} #text:empty::before{content:"Noch keine Aufnahme.";color:var(--muted)}
+.zeile{display:flex;gap:8px;margin-top:10px}
+.zweit{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:12px;transition:transform .1s ease-out}
+.zweit:active{transform:scale(.97)} .zweit.prim{background:var(--ink);color:#fff;border-color:var(--ink)}
+.seg{display:inline-flex;background:var(--soft);border-radius:999px;padding:3px;margin-top:18px}
+.seg label{padding:5px 14px;border-radius:999px;color:var(--muted);cursor:pointer;font-weight:500}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg input:checked+span{color:var(--ink)} .seg label:has(input:checked){background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.seg label:has(input:focus-visible){outline:2px solid var(--ink)}
+.klein{font-size:11.5px;color:var(--muted);text-align:center;max-width:330px;margin-top:14px}
+#audiodatei{display:none} select#modell{display:none}
+body.ziehen::after{content:"Sprachmemo hier ablegen";position:fixed;inset:10px;border:2px dashed var(--ink);border-radius:16px;background:rgba(255,255,255,.92);display:grid;place-items:center;font-size:16px;font-weight:600}
+/* ohne Mikrofon (Google-Rahmen sperrt es): Ablage für Sprachmemo ist die Hauptaktion */
+.ablage{display:none;width:100%;max-width:360px;border:1.5px dashed #c9c9ce;border-radius:16px;padding:26px 18px;text-align:center;background:#fff;cursor:pointer;transition:border-color .15s,background .15s}
+.ablage:hover,body.ziehen .ablage{border-color:var(--ink);background:var(--soft)}
+.ablage svg{width:34px;height:34px;color:var(--ink)} .ablage b{display:block;font-size:15px;margin:8px 0 4px} .ablage span{color:var(--muted);font-size:12px}
+body.ohne-mic .ablage{display:block} body.ohne-mic .rund,body.ohne-mic .zeit,body.ohne-mic #datei{display:none}
+body.ohne-mic #astat{min-height:0;margin-top:12px}
+body.busy .ablage{pointer-events:none;opacity:.6}
+@media (prefers-reduced-motion:reduce){body.rec .rund::after{animation:none;opacity:.35} .rund,.zweit,.ablage{transition:none}}
+</style></head><body>
+<div class="marke">FORÀGE · Sample Log</div>
+<h1>Maße diktieren</h1>
+<button class="rund" id="aufnahme" aria-label="Aufnahme starten"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="stopp" aria-hidden="true"></span></button>
+<div class="zeit" id="zeit" aria-hidden="true"></div>
+<button class="ablage" id="ablage" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 12v-2M8 15V7M12 18V4M16 15V7M20 12v-2"/></svg><b>Sprachmemo hierher ziehen</b><span>oder klicken und Datei wählen. Vom iPhone: Sprachmemos › Teilen › AirDrop an den Mac.</span></button>
+<span id="astat" role="status" aria-live="polite">Tippen, Messpunkt und Wert sprechen („A 54. D 45 Komma 5.“), nochmal tippen zum Beenden. Oder ein Sprachmemo hierher ziehen.</span>
+<div class="balken" id="balken"><i></i></div>
+<div class="karte"><div class="t">Erkannt</div><div id="text"></div>
+  <div class="zeile"><button class="zweit" id="nochmal" hidden>Nochmal an TP senden</button><button class="zweit" id="datei">Audiodatei wählen</button></div></div>
+<div class="seg" role="radiogroup" aria-label="Spracherkennung">
+  <label><input type="radio" name="m" value="onnx-community/whisper-small" checked><span>Genau</span></label>
+  <label><input type="radio" name="m" value="onnx-community/whisper-base"><span>Schnell</span></label>
+</div>
+<select id="modell" aria-hidden="true"><option value="onnx-community/whisper-small">small</option><option value="onnx-community/whisper-base">base</option></select>
+<input type="file" id="audiodatei" accept="audio/*,video/*">
+<p class="klein">Läuft lokal im Browser (Whisper, Open Source). Das Audio verlässt den Rechner nicht. Beim ersten Mal lädt das Modell (Genau ca. 250 MB, Schnell ca. 80 MB). Fenster offen lassen für weitere Aufnahmen.</p>
+<script>
+var LETZT = '', uhr = null, t0 = 0, knopf = document.getElementById('aufnahme'), zeit = document.getElementById('zeit'), balken = document.getElementById('balken');
+document.querySelectorAll('.seg input').forEach(function (r) { r.onchange = function () { document.getElementById('modell').value = r.value; }; });
+document.getElementById('datei').onclick = function () { document.getElementById('audiodatei').click(); };
+document.getElementById('ablage').onclick = function () { document.getElementById('audiodatei').click(); };
+/** Mikrofon erlaubt? In Apps-Script-Fenstern sperrt Google es (Rahmen ohne microphone-Freigabe, 26.11.2026). */
+function ohneMic() {
+  document.body.classList.add('ohne-mic');
+  document.getElementById('astat').textContent = 'Live-Aufnahme ist in Google-Fenstern gesperrt. Sprachmemo aufnehmen und hier ablegen, der Text geht in den TP.';
+}
+(function () { var pp = document.permissionsPolicy || document.featurePolicy;
+  try { if (pp && pp.allowsFeature && !pp.allowsFeature('microphone')) ohneMic(); } catch (e) { /* unbekannt: Knopf zeigen */ } })();
+/** Text nur an den TP-Dialog, der sich gemeldet hat (Handshake, nur Google-Apps-Script-Herkunft) */
+var ZIEL = null, GOOGLE_RE = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
+window.addEventListener('message', function (e) {
+  if (!e.data || !e.data.forageDiktatHallo || !GOOGLE_RE.test(e.origin) || !e.source) return;
+  ZIEL = { win: e.source, origin: e.origin };
+  e.source.postMessage({ forageDiktatBereit: 1 }, e.origin);
+});
+function senden(s) {
+  if (ZIEL && !ZIEL.win.closed) { ZIEL.win.postMessage({ forageDiktat: s }, ZIEL.origin); return true; }
+  return false;
+}
+/** von DiktatAudio aufgerufen: erkannter Text */
+window.diktatText = function (s) {
+  LETZT = s; document.getElementById('text').textContent = s;
+  document.getElementById('nochmal').hidden = false;
+  if (!senden(s)) document.getElementById('astat').textContent = 'TP-Dialog nicht verbunden. Fenster über „Aufnehmen“ im TP öffnen, oder Text kopieren und dort einfügen.';
+};
+document.getElementById('nochmal').onclick = function () { if (LETZT) senden(LETZT); };
+/** von DiktatAudio: Zustände für Knopf, Timer und Ladebalken */
+window.diktatZustand = function (z, info) {
+  if (z === 'rec') {
+    document.body.classList.add('rec'); knopf.setAttribute('aria-label', 'Aufnahme beenden'); knopf.disabled = false;
+    t0 = Date.now(); zeit.textContent = '0:00';
+    uhr = setInterval(function () { var s = Math.floor((Date.now() - t0) / 1000); zeit.textContent = Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }, 250);
+  } else if (z === 'verarbeiten' || z === 'erkennen') {
+    document.body.classList.add('busy'); document.body.classList.remove('rec'); clearInterval(uhr); knopf.disabled = true; knopf.setAttribute('aria-label', 'Aufnahme starten');
+  } else if (z === 'laden') {
+    balken.style.visibility = 'visible'; balken.firstChild.style.width = Math.round((info || 0) * 100) + '%';
+  } else if (z === 'bereit') {
+    balken.style.visibility = 'hidden';
+  } else if (z === 'gesperrt') {
+    ohneMic();
+  } else if (z === 'idle') {
+    document.body.classList.remove('rec', 'busy'); clearInterval(uhr); knopf.disabled = false; zeit.textContent = '';
+  }
+};
+</script>
+<script type="module">
+const TJS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+const st = document.getElementById('astat'), knopf = document.getElementById('aufnahme'), datei = document.getElementById('audiodatei'), wahl = document.getElementById('modell');
+let pipe = null, pipeName = '', laedt = null, rec = null, stream = null, teile = [];
+function zeige(t) { st.textContent = t; }
+function zustand(z, info) { if (window.diktatZustand) window.diktatZustand(z, info); }   // idle | rec | laden | erkennen
+
+async function modell() {
+  const name = wahl.value;
+  if (pipe && pipeName === name) return pipe;
+  if (laedt && pipeName === name) return laedt;
+  pipeName = name;
+  laedt = (async () => {
+    const { pipeline, env } = await import(TJS);
+    env.allowLocalModels = false;
+    let device = 'wasm';
+    try { if (navigator.gpu && await navigator.gpu.requestAdapter()) device = 'webgpu'; } catch (e) { /* kein WebGPU */ }
+    const dateien = {};
+    const opt = { device, dtype: device === 'webgpu' ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8',
+      progress_callback: p => {
+        if (p.status === 'progress' && p.total) { dateien[p.file] = [p.loaded, p.total];
+          const s = Object.values(dateien).reduce((a, x) => [a[0] + x[0], a[1] + x[1]], [0, 0]);
+          zeige('Lade Spracherkennung (nur beim ersten Mal) … ' + Math.round(s[0] / 1e6) + ' / ' + Math.round(s[1] / 1e6) + ' MB');
+          zustand('laden', s[0] / s[1]); }
+      } };
+    zeige('Lade Spracherkennung …');
+    pipe = await pipeline('automatic-speech-recognition', name, opt);
+    zeige('Spracherkennung bereit.'); zustand('bereit');
+    return pipe;
+  })();
+  try { return await laedt; } catch (e) { pipe = null; pipeName = ''; throw e; } finally { laedt = null; }
+}
+
+async function zuAudio(blob) {
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  try { const buf = await ctx.decodeAudioData(await blob.arrayBuffer()); return buf.getChannelData(0); }
+  finally { ctx.close(); }
+}
+
+async function erkennen(blob) {
+  zustand('verarbeiten');
+  try {
+    const p = await modell();
+    const audio = await zuAudio(blob);
+    zeige('Erkenne Sprache … (' + Math.round(audio.length / 16000) + ' s Audio)'); zustand('erkennen');
+    const t0 = performance.now();
+    const r = await p(audio, { language: 'german', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
+    const text = (Array.isArray(r) ? r.map(x => x.text).join(' ') : r.text || '').trim();
+    zeige(text ? 'Erkannt in ' + Math.round((performance.now() - t0) / 1000) + ' s. Text ist im TP-Dialog.' : 'Nichts erkannt. Bitte nochmal, etwas lauter.'); zustand('idle');
+    if (text) window.diktatText(text);
+  } catch (e) { zeige('Fehler Spracherkennung: ' + (e && e.message || e)); zustand('idle'); }
+}
+
+knopf.onclick = async () => {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    zustand('gesperrt');
+    if (e.name !== 'NotAllowedError') zeige('Mikrofon nicht verfügbar (' + e.name + '). Sprachmemo aufnehmen und hier ablegen.');
+    return;
+  }
+  modell().catch(() => {});   // Modell lädt schon während der Aufnahme
+  teile = []; rec = new MediaRecorder(stream);
+  rec.ondataavailable = e => { if (e.data.size) teile.push(e.data); };
+  rec.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    zustand('verarbeiten');
+    erkennen(new Blob(teile, { type: rec.mimeType }));
+  };
+  rec.start(1000);
+  zustand('rec');
+  zeige('Aufnahme läuft … Messpunkt und Wert sprechen ("A 54. D 45 Komma 5."), dann Stopp.');
+};
+datei.onchange = e => { const f = e.target.files[0]; if (f) erkennen(f); datei.value = ''; };
+// Sprachmemo ins Fenster ziehen
+document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('ziehen'); });
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('ziehen'); });
+document.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('ziehen'); const f = e.dataTransfer.files[0]; if (f) erkennen(f); });
+</script>
+
+</body></html>
