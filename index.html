@@ -44,7 +44,8 @@ body.busy .ablage{pointer-events:none;opacity:.6}
 <div class="karte"><div class="t">Erkannt</div><div id="text"></div>
   <div class="zeile"><button class="zweit" id="nochmal" hidden>Nochmal an TP senden</button><button class="zweit" id="datei">Audiodatei wählen</button></div></div>
 <input type="file" id="audiodatei" accept="audio/*,video/*">
-<p class="klein">Läuft lokal im Browser (Whisper, Open Source). Das Audio verlässt den Rechner nicht. Beim ersten Mal lädt das Sprachmodell einmalig (ca. 560 MB, danach gespeichert). Fenster offen lassen für weitere Aufnahmen.</p>
+<p class="klein" id="kistat" role="status" aria-live="polite"></p>
+<p class="klein">Läuft lokal im Browser (Whisper, Open Source). Das Audio verlässt den Rechner nicht. Beim ersten Mal lädt das Sprachmodell einmalig (ca. 560 MB, die KI für Unerkanntes bei Bedarf ca. 1,6 GB; danach gespeichert). Fenster offen lassen für weitere Aufnahmen.</p>
 <script>
 var LETZT = '', uhr = null, t0 = 0, knopf = document.getElementById('aufnahme'), zeit = document.getElementById('zeit'), balken = document.getElementById('balken');
 document.getElementById('datei').onclick = function () { document.getElementById('audiodatei').click(); };
@@ -94,7 +95,7 @@ window.diktatZustand = function (z, info) {
 };
 </script>
 <script type="module">
-const TJS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+const TJS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 const st = document.getElementById('astat'), knopf = document.getElementById('aufnahme'), datei = document.getElementById('audiodatei');
 // Whisper Large v3 Turbo, deutsch nachtrainiert: Test 26.11.2026 mit Störgeräusch fehlerfrei bis auf "neu" → "9" (Parser fängt das ab); whisper-small war bei echter Sprache unbrauchbar.
 const MODELL = 'onnx-community/whisper-large-v3-turbo-german-ONNX';
@@ -175,6 +176,50 @@ datei.onchange = e => { const f = e.target.files[0]; if (f) erkennen(f); datei.v
 document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('ziehen'); });
 document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('ziehen'); });
 document.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('ziehen'); const f = e.dataTransfer.files[0]; if (f) erkennen(f); });
+</script>
+
+<script type="module">
+/* Maße diktieren: lokale KI im Aufnahme-Fenster (26.11.2026, Browser-KI statt Cloud).
+   Qwen3.5 2B (Open Source) läuft per WebGPU im Browser; nichts verlässt den Rechner. Der TP-Dialog schickt fertige Prompts
+   (Zahlen vorab in Ziffern), prüft die Antworten selbst (DiktatKern dkKiAuswerten). Nur Anfragen vom angemeldeten TP-Dialog (ZIEL). */
+const TJS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+const KI_MODELL = 'onnx-community/Qwen3.5-2B-ONNX';   // Test 26.11.: 7/8 mit Zahlen vorab, Fehler fängt die Prüfung ab
+const kst = document.getElementById('kistat');
+let gen = null, laedt = null;
+function melde(t) { kst.textContent = t; try { if (window.ZIEL && !ZIEL.win.closed) ZIEL.win.postMessage({ forageKIStatus: t }, ZIEL.origin); } catch (e) { } }
+async function ki() {
+  if (gen) return gen;
+  if (laedt) return laedt;
+  laedt = (async () => {
+    let gpu = null; try { gpu = navigator.gpu && await navigator.gpu.requestAdapter(); } catch (e) { gpu = null; }
+    if (!gpu) throw new Error('Die KI braucht WebGPU (Grafikkarte im Browser). In diesem Browser nicht verfügbar.');
+    const T = await import(TJS); T.env.allowLocalModels = false;
+    const dat = {};
+    gen = await T.pipeline('text-generation', KI_MODELL, { device: 'webgpu', dtype: 'q4f16', progress_callback: p => {
+      if (p.status === 'progress' && p.total) { dat[p.file] = [p.loaded, p.total];
+        const s = Object.values(dat).reduce((a, x) => [a[0] + x[0], a[1] + x[1]], [0, 0]);
+        melde('Lade KI (nur beim ersten Mal) … ' + Math.round(s[0] / 1e6) + ' / ' + Math.round(s[1] / 1e6) + ' MB'); } } });
+    return gen;
+  })();
+  try { return await laedt; } finally { laedt = null; }
+}
+window.addEventListener('message', async e => {
+  if (!e.data || !e.data.forageKI || !window.ZIEL || e.origin !== ZIEL.origin || e.source !== ZIEL.win) return;
+  const id = e.data.forageKI.id, prompts = (e.data.forageKI.prompts || []).slice(0, 20).map(p => String(p).slice(0, 6000));
+  try {
+    const g = await ki(), antworten = [];
+    for (let i = 0; i < prompts.length; i++) {
+      melde('KI ordnet zu … ' + (i + 1) + ' von ' + prompts.length);
+      const out = await g([{ role: 'user', content: prompts[i] }], { max_new_tokens: 160, do_sample: false, tokenizer_encode_kwargs: { enable_thinking: false } });
+      antworten.push(out[0].generated_text.at(-1).content);
+    }
+    melde('KI fertig, Vorschläge sind im TP-Dialog.');
+    ZIEL.win.postMessage({ forageKIErgebnis: { id, antworten } }, ZIEL.origin);
+  } catch (err) {
+    melde('KI-Fehler: ' + (err && err.message || err));
+    ZIEL.win.postMessage({ forageKIFehler: { id, text: String(err && err.message || err) } }, ZIEL.origin);
+  }
+});
 </script>
 
 </body></html>
