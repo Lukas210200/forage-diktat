@@ -75,6 +75,8 @@ window.diktatText = function (s) {
   if (!senden(s)) document.getElementById('astat').textContent = 'TP-Dialog nicht verbunden. Fenster über „Aufnehmen“ im TP öffnen, oder Text kopieren und dort einfügen.';
 };
 document.getElementById('nochmal').onclick = function () { if (LETZT) senden(LETZT); };
+// nach dem (Neu-)Laden beim TP-Dialog melden, damit er die Verbindung neu aufbaut (ohne Daten; Text geht erst nach Handshake raus)
+try { var op = window.opener || (window.top && window.top.opener); if (op) op.postMessage({ forageDiktatDa: 1 }, '*'); } catch (e) { }
 /** von DiktatAudio: Zustände für Knopf, Timer und Ladebalken */
 window.diktatZustand = function (z, info) {
   if (z === 'rec') {
@@ -206,11 +208,12 @@ async function ki() {
 window.addEventListener('message', async e => {
   if (!e.data || !e.data.forageKI || !window.ZIEL || e.origin !== ZIEL.origin || e.source !== ZIEL.win) return;
   const id = e.data.forageKI.id, prompts = (e.data.forageKI.prompts || []).slice(0, 20).map(p => String(p).slice(0, 6000));
+  try { window.focus(); } catch (err) { }   // verdeckt drosselt Chrome die Berechnung stark
   try {
     const g = await ki(), antworten = [];
     for (let i = 0; i < prompts.length; i++) {
       melde('KI ordnet zu … ' + (i + 1) + ' von ' + prompts.length);
-      const out = await g([{ role: 'user', content: prompts[i] }], { max_new_tokens: 160, do_sample: false, tokenizer_encode_kwargs: { enable_thinking: false } });
+      const out = await g([{ role: 'user', content: prompts[i] }], { max_new_tokens: 120, do_sample: false, tokenizer_encode_kwargs: { enable_thinking: false } });   // einzeiliges JSON reicht
       antworten.push(out[0].generated_text.at(-1).content);
     }
     melde('KI fertig, Vorschläge sind im TP-Dialog.');
