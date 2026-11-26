@@ -14,6 +14,11 @@ body.rec .rund::after{content:"";position:absolute;inset:-7px;border-radius:50%;
 @keyframes puls{from{transform:scale(.92);opacity:.5}to{transform:scale(1.12);opacity:0}}
 .zeit{font:500 22px/1 ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:14px;min-height:22px;font-variant-numeric:tabular-nums}
 #astat{display:block;margin:10px 0 0;color:var(--muted);text-align:center;min-height:38px;max-width:320px}
+.pegel{width:160px;height:6px;border-radius:3px;background:var(--soft);overflow:hidden;margin-top:10px;visibility:hidden}
+.pegel i{display:block;height:100%;width:0;background:var(--rot);transition:width .08s linear}
+body.rec .pegel{visibility:visible}
+.mikro{margin-top:12px;font-size:12px;color:var(--muted)} .mikro select{font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:#fff;max-width:300px}
+body.ohne-mic .mikro,body.ohne-mic .pegel{display:none}
 .balken{width:220px;height:4px;border-radius:2px;background:var(--soft);overflow:hidden;margin-top:6px;visibility:hidden}
 .balken i{display:block;height:100%;width:0;background:var(--ink);transition:width .2s}
 .karte{width:100%;max-width:360px;margin-top:18px;border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
@@ -38,6 +43,8 @@ body.busy .ablage{pointer-events:none;opacity:.6}
 <h1>Maße diktieren</h1>
 <button class="rund" id="aufnahme" aria-label="Aufnahme starten"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="stopp" aria-hidden="true"></span></button>
 <div class="zeit" id="zeit" aria-hidden="true"></div>
+<div class="pegel" aria-hidden="true"><i id="pegelbar"></i></div>
+<label class="mikro" hidden>Mikrofon: <select id="mikro" aria-label="Mikrofon"><option value="">Standard-Mikrofon</option></select></label>
 <button class="ablage" id="ablage" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 12v-2M8 15V7M12 18V4M16 15V7M20 12v-2"/></svg><b>Sprachmemo hierher ziehen</b><span>oder klicken und Datei wählen. Vom iPhone: Sprachmemos › Teilen › AirDrop an den Mac.</span></button>
 <span id="astat" role="status" aria-live="polite">Tippen, Messpunkt und Wert sprechen („A 54. D 45 Komma 5.“), nochmal tippen zum Beenden. Oder ein Sprachmemo hierher ziehen.</span>
 <div class="balken" id="balken"><i></i></div>
@@ -77,6 +84,8 @@ window.diktatText = function (s) {
 document.getElementById('nochmal').onclick = function () { if (LETZT) senden(LETZT); };
 // nach dem (Neu-)Laden beim TP-Dialog melden, damit er die Verbindung neu aufbaut (ohne Daten; Text geht erst nach Handshake raus)
 try { var op = window.opener || (window.top && window.top.opener); if (op) op.postMessage({ forageDiktatDa: 1 }, '*'); } catch (e) { }
+/** von DiktatAudio: Pegel 0–1 während der Aufnahme */
+window.diktatPegel = function (v) { document.getElementById('pegelbar').style.width = Math.round(v * 100) + '%'; };
 /** von DiktatAudio: Zustände für Knopf, Timer und Ladebalken */
 window.diktatZustand = function (z, info) {
   if (z === 'rec') {
@@ -101,7 +110,25 @@ const TJS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 const st = document.getElementById('astat'), knopf = document.getElementById('aufnahme'), datei = document.getElementById('audiodatei');
 // Whisper Large v3 Turbo, deutsch nachtrainiert: Test 26.11.2026 mit Störgeräusch fehlerfrei bis auf "neu" → "9" (Parser fängt das ab); whisper-small war bei echter Sprache unbrauchbar.
 const MODELL = 'onnx-community/whisper-large-v3-turbo-german-ONNX';
-let pipe = null, pipeName = '', laedt = null, rec = null, stream = null, teile = [];
+let pipe = null, pipeName = '', laedt = null, rec = null, stream = null, teile = [], pegelMax = 0, pegelCtx = null;
+const wahlMikro = document.getElementById('mikro');
+// Whisper erfindet bei Stille/Rauschen typische Sätze ("Vielen Dank.", Untertitel-Abspann). Solche Ergebnisse nicht an den TP geben.
+const PHANTOM = /^(vielen dank( fürs zuschauen| für ihre aufmerksamkeit)?|danke( schön)?|dankeschön|tschüss|bis zum nächsten mal|untertitel.*|untertitelung.*|copyright.*|amara\.org.*|swr \d+.*|musik|\[musik\]|\*musik\*)[.!…]*$/i;
+function istPhantom(t) { return !t || t.split(/(?<=[.!?…])\s+/).every(x => PHANTOM.test(x.trim())); }
+function rms(a) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * a[i]; return Math.sqrt(s / Math.max(1, a.length)); }
+function gemerktesMikro() { try { return localStorage.getItem('forageMikro') || ''; } catch (e) { return ''; } }
+async function mikrosLaden() {   // Namen gibt es erst nach der Freigabe
+  if (!wahlMikro) return;
+  try {
+    const ein = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+    const jetzt = wahlMikro.value || gemerktesMikro();
+    wahlMikro.innerHTML = '<option value="">Standard-Mikrofon</option>' + ein.filter(d => d.deviceId && d.deviceId !== 'default')
+      .map(d => '<option value="' + d.deviceId.replace(/"/g, '') + '">' + (d.label || 'Mikrofon').replace(/[<>&]/g, '') + '</option>').join('');
+    wahlMikro.value = [...wahlMikro.options].some(o => o.value === jetzt) ? jetzt : '';
+    wahlMikro.parentElement.hidden = ein.length < 2;
+  } catch (e) { /* ohne Liste geht es mit dem Standard */ }
+}
+if (wahlMikro) wahlMikro.onchange = () => { try { localStorage.setItem('forageMikro', wahlMikro.value); } catch (e) { } };
 function zeige(t) { st.textContent = t; }
 function zustand(z, info) { if (window.diktatZustand) window.diktatZustand(z, info); }   // idle | rec | laden | erkennen
 
@@ -143,19 +170,26 @@ async function erkennen(blob) {
   try {
     const p = await modell();
     const audio = await zuAudio(blob);
+    if (rms(audio) < 0.002) { zeige('Die Aufnahme ist fast still. Mikrofon prüfen (unten wählen) und näher heran.'); zustand('idle'); return; }
     zeige('Erkenne Sprache … (' + Math.round(audio.length / 16000) + ' s Audio)'); zustand('erkennen');
     const t0 = performance.now();
     const r = await p(audio, { language: 'german', task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
     const text = (Array.isArray(r) ? r.map(x => x.text).join(' ') : r.text || '').trim();
-    zeige(text ? 'Erkannt in ' + Math.round((performance.now() - t0) / 1000) + ' s. Text ist im TP-Dialog.' : 'Nichts erkannt. Bitte nochmal, etwas lauter.'); zustand('idle');
-    if (text) window.diktatText(text);
+    zustand('idle');
+    if (istPhantom(text)) { zeige('Nichts verstanden' + (text ? ' (bei Stille "hört" Whisper oft „' + text.replace(/[<>]/g, '') + '“)' : '') + '. Näher ans Mikrofon, deutlich sprechen, Pegel beachten.'); return; }
+    zeige('Erkannt in ' + Math.round((performance.now() - t0) / 1000) + ' s. Text ist im TP-Dialog.');
+    window.diktatText(text);
   } catch (e) { zeige('Fehler Spracherkennung: ' + (e && e.message || e)); zustand('idle'); }
 }
 
 knopf.onclick = async () => {
   if (rec && rec.state === 'recording') { rec.stop(); return; }
+  const wunsch = (wahlMikro && wahlMikro.value) || gemerktesMikro();
+  const audioOpt = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: wunsch ? Object.assign({ deviceId: { exact: wunsch } }, audioOpt) : audioOpt }); }
+    catch (e1) { if (wunsch && e1.name === 'OverconstrainedError') stream = await navigator.mediaDevices.getUserMedia({ audio: audioOpt }); else throw e1; }
+    mikrosLaden();
   } catch (e) {
     zustand('gesperrt');
     if (e.name !== 'NotAllowedError') zeige('Mikrofon nicht verfügbar (' + e.name + '). Sprachmemo aufnehmen und hier ablegen.');
@@ -164,8 +198,22 @@ knopf.onclick = async () => {
   modell().catch(() => {});   // Modell lädt schon während der Aufnahme
   teile = []; rec = new MediaRecorder(stream);
   rec.ondataavailable = e => { if (e.data.size) teile.push(e.data); };
+  // Pegel live messen (zeigt, ob das Mikrofon etwas hört) und Stille erkennen
+  pegelMax = 0;
+  try {
+    pegelCtx = new AudioContext(); const an = pegelCtx.createAnalyser(); an.fftSize = 1024;
+    pegelCtx.createMediaStreamSource(stream).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    const tick = () => { if (!rec || rec.state !== 'recording') return; an.getFloatTimeDomainData(buf); const v = rms(buf); pegelMax = Math.max(pegelMax, v);
+      if (window.diktatPegel) window.diktatPegel(Math.min(1, v * 8)); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  } catch (e) { pegelMax = 1; }   // ohne Pegelmessung nicht als still werten
   rec.onstop = () => {
     stream.getTracks().forEach(t => t.stop());
+    try { pegelCtx && pegelCtx.close(); } catch (e) { }
+    if (window.diktatPegel) window.diktatPegel(0);
+    if (pegelMax < 0.003) {   // echte Stille oder falsches Mikrofon (Sprache liegt bei 0,02–0,2)
+      zustand('idle'); zeige('Kein Ton angekommen. Unten das richtige Mikrofon wählen oder in Chrome (Schloss-Symbol neben der Adresse) freigeben.'); return; }
     zustand('verarbeiten');
     erkennen(new Blob(teile, { type: rec.mimeType }));
   };
