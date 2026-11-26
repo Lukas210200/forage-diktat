@@ -256,15 +256,17 @@ async function ki() {
 window.addEventListener('message', async e => {
   if (!e.data || !e.data.forageKI || !window.ZIEL || e.origin !== ZIEL.origin || e.source !== ZIEL.win) return;
   const id = e.data.forageKI.id, prompts = (e.data.forageKI.prompts || []).slice(0, 20).map(p => String(p).slice(0, 6000));
+  // Übersetzen braucht mehr Platz als einzeiliges JSON (Comments, 26.11.)
+  const max = Math.min(300, Math.max(40, Number(e.data.forageKI.max) || 120)), was = e.data.forageKI.was === 'übersetzt' ? 'übersetzt' : 'ordnet zu';
   try { window.focus(); } catch (err) { }   // verdeckt drosselt Chrome die Berechnung stark
   try {
     const g = await ki(), antworten = [];
     for (let i = 0; i < prompts.length; i++) {
-      melde('KI ordnet zu … ' + (i + 1) + ' von ' + prompts.length);
-      const out = await g([{ role: 'user', content: prompts[i] }], { max_new_tokens: 120, do_sample: false, tokenizer_encode_kwargs: { enable_thinking: false } });   // einzeiliges JSON reicht
+      melde('KI ' + was + ' … ' + (i + 1) + ' von ' + prompts.length);
+      const out = await g([{ role: 'user', content: prompts[i] }], { max_new_tokens: max, do_sample: false, tokenizer_encode_kwargs: { enable_thinking: false } });
       antworten.push(out[0].generated_text.at(-1).content);
     }
-    melde('KI fertig, Vorschläge sind im TP-Dialog.');
+    melde(was === 'übersetzt' ? 'KI fertig, Übersetzung ist im TP-Dialog.' : 'KI fertig, Vorschläge sind im TP-Dialog.');
     ZIEL.win.postMessage({ forageKIErgebnis: { id, antworten } }, ZIEL.origin);
   } catch (err) {
     melde('KI-Fehler: ' + (err && err.message || err));
