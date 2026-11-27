@@ -280,6 +280,12 @@ window.addEventListener('message', async e => {
   var BASIS = 'http://127.0.0.1:11434', MODELL = 'qwen3.5:9b';
   function an(nachricht) { try { if (window.ZIEL && !ZIEL.win.closed) ZIEL.win.postMessage(nachricht, ZIEL.origin); } catch (e) { } }
   function holen(pfad, opt) { return fetch(BASIS + pfad, opt).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }); }
+  function fragen(prompt, json, max) {   // ein Prompt → Antworttext (ohne Denken, Temperatur 0, max = Token-Grenze, 0 = offen)
+    var o = { temperature: 0 }; if (max) o.num_predict = max;
+    var body = { model: MODELL, stream: false, think: false, keep_alive: '30m', options: o, messages: [{ role: 'user', content: prompt }] };
+    if (json) body.format = 'json';
+    return holen('/api/chat', { method: 'POST', body: JSON.stringify(body) }).then(function (j) { return (j.message && j.message.content) || ''; });
+  }
   window.addEventListener('message', function (e) {
     if (!e.data || !window.ZIEL || e.origin !== ZIEL.origin || e.source !== ZIEL.win) return;
     if (e.data.forageOllamaPing) {
@@ -290,10 +296,23 @@ window.addEventListener('message', async e => {
     }
     var q = e.data.forageOllama;
     if (q && q.id && typeof q.prompt === 'string') {
-      holen('/api/chat', { method: 'POST', body: JSON.stringify({ model: MODELL, stream: false, think: false, format: 'json', options: { temperature: 0 },
-        messages: [{ role: 'user', content: q.prompt.slice(0, 20000) }] }) })
-        .then(function (j) { an({ forageOllamaErgebnis: { id: q.id, antwort: (j.message && j.message.content) || '' } }); })
+      fragen(q.prompt.slice(0, 20000), true, 0)
+        .then(function (a) { an({ forageOllamaErgebnis: { id: q.id, antwort: a } }); })
         .catch(function (err) { an({ forageOllamaFehler: { id: q.id, text: String(err && err.message || err) } }); });
+    }
+    // Einzelaufgaben (Unerkanntes zuordnen, Comments übersetzen) wie die Browser-KI, nur schneller (27.11.2026):
+    // gleiche Antwort-Nachrichten (forageKIStatus/-Ergebnis/-Fehler), der TP-Dialog prüft wie bisher.
+    var k = e.data.forageOllamaKI;
+    if (k && k.id && Array.isArray(k.prompts)) {
+      var prompts = k.prompts.slice(0, 20).map(function (p) { return String(p).slice(0, 6000); }), antworten = [];
+      var was = k.was === 'übersetzt' ? 'übersetzt' : 'ordnet zu', max = Math.min(300, Math.max(40, Number(k.max) || 120));
+      var schritt = function (i) {
+        if (i >= prompts.length) { an({ forageKIStatus: 'KI (Ollama 9B) fertig.' }); an({ forageKIErgebnis: { id: k.id, antworten: antworten } }); return; }
+        an({ forageKIStatus: 'KI (Ollama 9B) ' + was + ' … ' + (i + 1) + ' von ' + prompts.length });
+        fragen(prompts[i], was !== 'übersetzt', max).then(function (a) { antworten.push(a); schritt(i + 1); })
+          .catch(function (err) { an({ forageKIFehler: { id: k.id, text: 'Ollama: ' + String(err && err.message || err) } }); });
+      };
+      schritt(0);
     }
   });
 })();
